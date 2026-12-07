@@ -10,15 +10,17 @@ function convertGroup(n) {
 }
 
 export function numberToWords(num) {
-  if (num === 0) return 'Zero Only';
+  const parsed = parseFloat(num);
+  if (!Number.isFinite(parsed) || parsed === 0) return 'Zero Only';
 
-  const crore = Math.floor(num / 10000000);
-  const lakh = Math.floor((num % 10000000) / 100000);
-  const thousand = Math.floor((num % 100000) / 1000);
-  const remainder = Math.floor(num % 1000);
-  const paise = Math.round((num % 1) * 100);
+  const absNum = Math.abs(parsed);
+  const crore = Math.floor(absNum / 10000000);
+  const lakh = Math.floor((absNum % 10000000) / 100000);
+  const thousand = Math.floor((absNum % 100000) / 1000);
+  const remainder = Math.floor(absNum % 1000);
+  const paise = Math.round((absNum - Math.floor(absNum)) * 100);
 
-  let words = 'Rupees ';
+  let words = parsed < 0 ? 'Minus Rupees ' : 'Rupees ';
   if (crore) words += convertGroup(crore) + ' Crore ';
   if (lakh) words += convertGroup(lakh) + ' Lakh ';
   if (thousand) words += convertGroup(thousand) + ' Thousand ';

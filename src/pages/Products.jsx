@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { db } from '../firebase'
-import { collection, getDocs, addDoc, deleteDoc, doc } from 'firebase/firestore'
+import { collection, getDocs, addDoc, updateDoc, deleteDoc, doc } from 'firebase/firestore'
+import { safeGstPercent, safeNum } from '../utils/gstUtils'
 import toast from 'react-hot-toast'
 
 const emptyProduct = {
@@ -11,9 +12,11 @@ const emptyProduct = {
 export default function Products() {
   const [products, setProducts] = useState([]);
   const [form, setForm] = useState({ ...emptyProduct });
+  const [editingId, setEditingId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [showForm, setShowForm] = useState(false);
+  const [search, setSearch] = useState('');
 
   useEffect(() => { loadProducts(); }, []);
 
@@ -28,25 +31,54 @@ export default function Products() {
     setLoading(false);
   }
 
-  async function handleAdd(e) {
+  function startAdd() {
+    setEditingId(null);
+    setForm({ ...emptyProduct });
+    setShowForm(!showForm);
+  }
+
+  function startEdit(p) {
+    setEditingId(p.id);
+    setForm({
+      name: p.name || '',
+      mfr: p.mfr || '',
+      hsn: p.hsn || '',
+      pack: p.pack || '',
+      mrp: p.mrp ?? '',
+      rate: p.rate ?? '',
+      gstPercent: safeGstPercent(p.gstPercent, 18),
+    });
+    setShowForm(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function handleSubmit(e) {
     e.preventDefault();
+    if (!form.name.trim()) {
+      toast.error('Product name is required');
+      return;
+    }
     setSaving(true);
+    const payload = {
+      name: form.name.trim(),
+      mfr: form.mfr || '',
+      hsn: form.hsn || '',
+      pack: form.pack || '',
+      mrp: safeNum(form.mrp),
+      rate: safeNum(form.rate),
+      gstPercent: safeGstPercent(form.gstPercent, 18)
+    };
     try {
       const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Save timed out. Check Firebase Firestore connection.')), 10000));
-      await Promise.race([
-        addDoc(collection(db, 'products'), {
-          name: form.name || '',
-          mfr: form.mfr || '',
-          hsn: form.hsn || '',
-          pack: form.pack || '',
-          mrp: parseFloat(form.mrp) || 0,
-          rate: parseFloat(form.rate) || 0,
-          gstPercent: parseFloat(form.gstPercent) || 18
-        }),
-        timeout
-      ]);
-      toast.success('Product added!');
+      if (editingId) {
+        await Promise.race([updateDoc(doc(db, 'products', editingId), payload), timeout]);
+        toast.success('Product updated!');
+      } else {
+        await Promise.race([addDoc(collection(db, 'products'), payload), timeout]);
+        toast.success('Product added!');
+      }
       setForm({ ...emptyProduct });
+      setEditingId(null);
       setShowForm(false);
       loadProducts();
     } catch (e) {
@@ -61,7 +93,7 @@ export default function Products() {
       const timeout = new Promise((_, reject) => setTimeout(() => reject(new Error('Delete timed out.')), 10000));
       await Promise.race([deleteDoc(doc(db, 'products', id)), timeout]);
       toast.success('Deleted');
-      loadProducts();
+      setProducts(prev => prev.filter(p => p.id !== id));
     } catch (e) {
       toast.error('Failed: ' + e.message);
     }
@@ -71,20 +103,45 @@ export default function Products() {
     setForm(prev => ({ ...prev, [field]: value }));
   }
 
-  if (loading) return <div className="text-center py-10 text-gray-400">Loading...</div>;
+  const filtered = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return products;
+    return products.filter(p =>
+      (p.name || '').toLowerCase().includes(term) ||
+      (p.mfr || '').toLowerCase().includes(term) ||
+      (p.hsn || '').toLowerCase().includes(term)
+    );
+  }, [products, search]);
+
+  if (loading) return <div className="text-center py-10 text-theme-muted">Loading...</div>;
 
   return (
     <div>
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-10">
-        <h1 className="text-2xl sm:text-3xl font-bold text-gradient">Products</h1>
-        <button onClick={() => setShowForm(!showForm)}
-          className={`${showForm ? 'btn-neon btn-glass' : 'btn-neon'} text-sm py-2.5 px-6`}>
-          {showForm ? 'Cancel' : '+ Add Product'}
-        </button>
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-8">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gradient">Products ({products.length})</h1>
+          <p className="text-xs text-theme-muted mt-1">Catalog of items with HSN, MRP, Rate, and GST slab</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+          <input
+            type="text"
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            placeholder="Search name, Mfr, HSN..."
+            className="input-dark text-xs py-2 px-3 flex-1 sm:w-56"
+          />
+          <button type="button" onClick={startAdd}
+            className={`${showForm ? 'btn-neon btn-glass' : 'btn-neon'} text-sm py-2.5 px-6`}>
+            {showForm ? 'Cancel' : '+ Add Product'}
+          </button>
+        </div>
       </div>
 
       {showForm && (
-        <form onSubmit={handleAdd} className="glass-card p-6 sm:p-8 mb-8">
+        <form onSubmit={handleSubmit} className="glass-card p-6 sm:p-8 mb-8">
+          <h2 className="text-base font-bold text-gradient mb-6">
+            {editingId ? 'Edit Product' : 'Add New Product'}
+          </h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div>
               <label className="label-dark">Product Name</label>
@@ -120,7 +177,7 @@ export default function Products() {
               <label className="label-dark">GST %</label>
               <select value={form.gstPercent} onChange={e => update('gstPercent', e.target.value)}
                 className="input-dark">
-                <option value={0}>0%</option>
+                <option value={0}>0% (Exempt)</option>
                 <option value={5}>5%</option>
                 <option value={12}>12%</option>
                 <option value={18}>18%</option>
@@ -128,15 +185,21 @@ export default function Products() {
               </select>
             </div>
           </div>
-          <button type="submit" disabled={saving}
-            className="btn-neon btn-success mt-8 py-2.5 px-6 disabled:opacity-50">
-            {saving ? 'Saving...' : 'Save Product'}
-          </button>
+          <div className="flex gap-3 mt-8">
+            <button type="submit" disabled={saving}
+              className="btn-neon btn-success py-2.5 px-6 disabled:opacity-50">
+              {saving ? 'Saving...' : (editingId ? 'Update Product' : 'Save Product')}
+            </button>
+            <button type="button" onClick={() => { setShowForm(false); setEditingId(null); }}
+              className="btn-neon btn-glass py-2.5 px-6">
+              Cancel
+            </button>
+          </div>
         </form>
       )}
 
       <div className="glass-card overflow-hidden overflow-x-auto">
-        <table className="table-dark min-w-[600px]">
+        <table className="table-dark min-w-[650px]">
           <thead>
             <tr>
               <th>Product Name</th>
@@ -150,22 +213,27 @@ export default function Products() {
             </tr>
           </thead>
           <tbody>
-            {products.map(p => (
+            {filtered.map(p => (
               <tr key={p.id}>
-                <td className="font-medium text-white">{p.name || '-'}</td>
-                <td>{p.mfr || '-'}</td>
-                <td>{p.hsn || '-'}</td>
-                <td>{p.pack || '-'}</td>
-                <td>{'\u20B9'}{(parseFloat(p.mrp) || 0).toFixed(2)}</td>
-                <td>{'\u20B9'}{(parseFloat(p.rate) || 0).toFixed(2)}</td>
-                <td>{p.gstPercent}%</td>
+                <td className="font-medium text-theme-primary">{p.name || '-'}</td>
+                <td className="text-theme-secondary">{p.mfr || '-'}</td>
+                <td className="text-theme-secondary">{p.hsn || '-'}</td>
+                <td className="text-theme-secondary">{p.pack || '-'}</td>
+                <td className="text-theme-secondary">{'\u20B9'}{safeNum(p.mrp).toFixed(2)}</td>
+                <td className="text-theme-secondary">{'\u20B9'}{safeNum(p.rate).toFixed(2)}</td>
+                <td className="text-theme-secondary">{safeGstPercent(p.gstPercent, 18)}%</td>
                 <td>
-                  <button onClick={() => handleDelete(p.id)} className="text-sm" style={{ color: 'var(--danger-text)' }}>Delete</button>
+                  <div className="flex items-center gap-3">
+                    <button type="button" onClick={() => startEdit(p)} className="text-sm hover:opacity-80" style={{ color: '#ff8e53' }}>Edit</button>
+                    <button type="button" onClick={() => handleDelete(p.id)} className="text-sm hover:opacity-80" style={{ color: 'var(--danger-text)' }}>Delete</button>
+                  </div>
                 </td>
               </tr>
             ))}
-            {products.length === 0 && (
-              <tr><td colSpan="8" className="text-center py-6" style={{ color: 'var(--text-muted)' }}>No products yet. Add your first!</td></tr>
+            {filtered.length === 0 && (
+              <tr><td colSpan="8" className="text-center py-6 text-theme-muted">
+                {products.length === 0 ? 'No products yet. Add your first!' : 'No matching products'}
+              </td></tr>
             )}
           </tbody>
         </table>
